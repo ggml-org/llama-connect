@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -18,12 +19,23 @@ use crate::protocol::{TunnelMsg, CHUNK_BYTES};
 const SKIP_REQ_HEADERS: &[&str] = &["host", "content-length", "connection", "accept-encoding"];
 const SKIP_RES_HEADERS: &[&str] = &["transfer-encoding", "connection", "keep-alive"];
 
+// response chunks pause while the send buffer sits above this mark
+const BUFFER_HIGH_BYTES: usize = 1 << 20;
+const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(10);
+
 struct TunnelState {
     authenticated: AtomicBool,
     in_flight: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
     http: reqwest::Client,
     upstream: String,
     pass_code: String,
+}
+
+/// Yield until the send buffer drains below the high water mark.
+async fn wait_for_drain(dc: &Arc<RTCDataChannel>) {
+    while dc.buffered_amount().await > BUFFER_HIGH_BYTES {
+        tokio::time::sleep(DRAIN_POLL_INTERVAL).await;
+    }
 }
 
 async fn send_msg(dc: &Arc<RTCDataChannel>, msg: &TunnelMsg) {
@@ -184,6 +196,7 @@ async fn do_forward(
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| e.to_string())?;
         for slice in chunk.chunks(CHUNK_BYTES) {
+            wait_for_drain(dc).await;
             send_msg(
                 dc,
                 &TunnelMsg::ResChunk { id: id.to_string(), data: B64.encode(slice) },
