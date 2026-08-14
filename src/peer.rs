@@ -35,6 +35,8 @@ pub struct PeerConfig {
 /// This is a test mode for same-machine runs where a firewall drops inbound UDP on real interfaces (e.g. macOS Application Firewall).
 pub fn build_api() -> API {
     let mut se = SettingEngine::default();
+    // browsers hide host candidates behind mDNS (.local) names; resolve them
+    se.set_ice_multicast_dns_mode(webrtc::ice::mdns::MulticastDnsMode::QueryOnly);
     if std::env::var("LSC_LOOPBACK_ICE").is_ok() {
         se.set_include_loopback_candidate(true);
         se.set_ip_filter(Box::new(|ip: std::net::IpAddr| ip.is_loopback()));

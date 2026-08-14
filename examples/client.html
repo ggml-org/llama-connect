@@ -1,0 +1,261 @@
+<!doctype html>
+<!--
+  Browser demo for llama-connect: chat with /v1/chat/completions through the WebRTC tunnel.
+  Open this file directly (file:// is fine), paste the 40-char share code printed by
+  llama-connect, then chat. Speaks the same protocol as tools/ui webrtc-tunnel.ts.
+
+  This is a simple demo, keep it as small and easy to read as possible.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llama-connect demo</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.2rem; }
+  #code { font-family: monospace; width: 24rem; max-width: 60%; }
+  #status { margin-left: .5rem; color: #666; }
+  #log { border: 1px solid #ccc; border-radius: 6px; height: 20rem; overflow-y: auto; padding: .5rem; margin: 1rem 0; }
+  .msg { margin: .4rem 0; padding: .4rem .6rem; border-radius: 6px; white-space: pre-wrap; }
+  .user { background: #e0edff; }
+  .assistant { background: #f0f0f0; }
+  .err { background: #ffe0e0; }
+  #prompt { width: 100%; box-sizing: border-box; }
+  button { padding: .3rem .8rem; }
+</style>
+</head>
+<body>
+<h1>llama-connect demo</h1>
+<div>
+  <input id="code" placeholder="paste 40-char share code" spellcheck="false">
+  <button id="connect">Connect</button>
+  <span id="status">disconnected</span>
+</div>
+<div id="log"></div>
+<textarea id="prompt" rows="3" placeholder="type a message, Enter to send" disabled></textarea>
+<button id="send" disabled>Send</button>
+
+<script>
+'use strict';
+
+const TRACKERS = ['wss://tracker.openwebtorrent.com', 'wss://tracker.webtorrent.dev'];
+const STUN = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] };
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+
+const $ = (id) => document.getElementById(id);
+const setStatus = (s) => { $('status').textContent = s; };
+
+function randomStr(len) {
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+}
+
+function b64encode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+function b64decode(b64) {
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function waitIceComplete(pc) {
+  return new Promise((resolve) => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    const timer = setTimeout(resolve, 10000);
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); }
+    });
+  });
+}
+
+let channel = null;
+const pending = new Map(); // request id -> {onStart, onChunk, onEnd, onErr}
+
+async function connect(shareCode) {
+  const code = shareCode.replace(/\s/g, '');
+  if (code.length !== 40) throw new Error('share code must be 40 characters');
+  const roomCode = code.slice(0, 8);
+  const passCode = code.slice(8);
+  const infoHash = roomCode.padEnd(20, '0');
+  const offerId = randomStr(20);
+
+  const pc = new RTCPeerConnection(STUN);
+  const dc = pc.createDataChannel('tunnel', { ordered: true });
+
+  setStatus('gathering ICE...');
+  await pc.setLocalDescription(await pc.createOffer());
+  await waitIceComplete(pc);
+
+  // try trackers in order until one relays an answer
+  let lastErr = new Error('no tracker reachable');
+  for (const url of TRACKERS) {
+    try {
+      setStatus('signaling via ' + url + '...');
+      await signalViaTracker(url, pc, infoHash, offerId);
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (url === TRACKERS[TRACKERS.length - 1]) throw lastErr;
+    }
+  }
+
+  setStatus('connecting WebRTC...');
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('data channel open timeout')), 30000);
+    dc.onopen = () => {
+      setStatus('authenticating...');
+      dc.send(JSON.stringify({ type: 'auth', pass: passCode }));
+    };
+    dc.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'auth_ok') { clearTimeout(timer); resolve(); }
+      else if (msg.type === 'auth_fail') { clearTimeout(timer); reject(new Error('invalid pass code')); }
+      else routeResponse(msg);
+    };
+    dc.onclose = () => {
+      setStatus('disconnected');
+      $('prompt').disabled = $('send').disabled = true;
+      for (const p of pending.values()) p.onErr('connection closed');
+      pending.clear();
+    };
+    dc.onerror = () => { clearTimeout(timer); reject(new Error('data channel error')); };
+  });
+  channel = dc;
+}
+
+function signalViaTracker(url, pc, infoHash, offerId) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const peerId = randomStr(20);
+    const timer = setTimeout(() => { ws.close(); reject(new Error('timeout waiting for host')); }, 30000);
+    let done = false;
+    ws.onerror = () => { clearTimeout(timer); reject(new Error('tracker error')); };
+    ws.onopen = () => {
+      ws.send(JSON.stringify({
+        action: 'announce',
+        info_hash: infoHash,
+        peer_id: peerId,
+        numwant: 1,
+        offers: [{ offer_id: offerId, offer: pc.localDescription }],
+      }));
+    };
+    ws.onmessage = async (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (done || !msg.answer || msg.offer_id !== offerId) return;
+        done = true;
+        clearTimeout(timer);
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+        ws.close();
+        resolve();
+      } catch (e) { clearTimeout(timer); reject(e); }
+    };
+  });
+}
+
+function routeResponse(msg) {
+  const p = pending.get(msg.id);
+  if (!p) return;
+  if (msg.type === 'res_start') p.onStart(msg.status);
+  else if (msg.type === 'res_chunk') p.onChunk(b64decode(msg.data));
+  else if (msg.type === 'res_end') { p.onEnd(); pending.delete(msg.id); }
+  else if (msg.type === 'res_err') { p.onErr(msg.message); pending.delete(msg.id); }
+}
+
+// POST a streaming chat completion, invoke onDelta per content token
+function chatCompletion(messages, onDelta) {
+  return new Promise((resolve, reject) => {
+    const id = randomStr(16);
+    let sse = '';
+    pending.set(id, {
+      onStart: (status) => { if (status !== 200) reject(new Error('HTTP ' + status)); },
+      onChunk: (text) => {
+        sse += text;
+        const lines = sse.split('\n');
+        sse = lines.pop(); // keep incomplete tail
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const payload = line.slice(6).trim();
+          if (payload === '[DONE]') continue;
+          const delta = JSON.parse(payload).choices?.[0]?.delta?.content;
+          if (delta) onDelta(delta);
+        }
+      },
+      onEnd: resolve,
+      onErr: (m) => reject(new Error(m)),
+    });
+    channel.send(JSON.stringify({
+      type: 'req',
+      id,
+      method: 'POST',
+      path: '/v1/chat/completions',
+      headers: { 'content-type': 'application/json' },
+      body: b64encode(JSON.stringify({ messages, stream: true })),
+    }));
+  });
+}
+
+// --- UI wiring
+
+const history = [];
+
+function addMsg(cls, text) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls;
+  div.textContent = text;
+  $('log').appendChild(div);
+  $('log').scrollTop = $('log').scrollHeight;
+  return div;
+}
+
+$('connect').onclick = async () => {
+  $('connect').disabled = true;
+  try {
+    await connect($('code').value);
+    setStatus('connected');
+    $('prompt').disabled = $('send').disabled = false;
+    $('prompt').focus();
+  } catch (e) {
+    setStatus('error: ' + e.message);
+    $('connect').disabled = false;
+  }
+};
+
+async function sendPrompt() {
+  const text = $('prompt').value.trim();
+  if (!text || !channel) return;
+  $('prompt').value = '';
+  $('send').disabled = true;
+  addMsg('user', text);
+  history.push({ role: 'user', content: text });
+  const div = addMsg('assistant', '');
+  try {
+    let reply = '';
+    await chatCompletion(history, (delta) => {
+      reply += delta;
+      div.textContent = reply;
+      $('log').scrollTop = $('log').scrollHeight;
+    });
+    history.push({ role: 'assistant', content: reply });
+  } catch (e) {
+    div.className = 'msg err';
+    div.textContent = 'error: ' + e.message;
+    history.pop();
+  } finally {
+    $('send').disabled = false;
+    $('prompt').focus();
+  }
+}
+
+$('send').onclick = sendPrompt;
+$('prompt').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendPrompt(); }
+});
+</script>
+</body>
+</html>
