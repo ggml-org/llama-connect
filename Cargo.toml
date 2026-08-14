@@ -1,0 +1,29 @@
+[package]
+name = "llama-server-connect"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "llama-connect"
+path = "src/main.rs"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+[dependencies]
+base64 = "0.22"
+env_logger = "0.11.11"
+futures-util = "0.3.34"
+log = { version = "0.4.33", features = ["std"] }
+rand = "0.8"
+reqwest = { version = "0.13.4", default-features = false, features = ["stream"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "io-util"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+webrtc = "0.17"
+
+[dev-dependencies]
+env_logger = "0.11.11"

@@ -1,0 +1,61 @@
+# Extensions
+
+*.a
+*.bat
+*.bin
+*.d
+*.dll
+*.dot
+*.etag
+*.exe
+*.gcda
+*.gcno
+*.gcov
+*.gguf
+*.gguf.json
+*.lastModified
+*.log
+*.metallib
+*.o
+*.so
+*.swp
+*.tmp
+*.DS_Store
+
+# IDE / OS
+
+/.cache/
+/.ccls-cache/
+/.direnv/
+/.envrc
+/.idea/
+/.swiftpm
+/.vs/
+/.vscode/
+/nppBackup
+
+# Coverage
+
+/gcovr-report/
+/lcov-report/
+
+# Build Artifacts
+
+/tags
+/.build/
+/build*
+/release
+/debug
+/target
+/out/
+/tmp/
+
+
+# CI
+
+!/.github/workflows/*.yml
+
+# IDE
+
+/*.code-workspace
+/.windsurf/
