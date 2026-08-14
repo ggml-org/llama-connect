@@ -6,9 +6,13 @@ pub mod protocol;
 pub mod signaling;
 pub mod tunnel;
 
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
+
+/// Offer keys kept for dedup, oldest dropped first.
+const MAX_SEEN_OFFERS: usize = 1024;
 
 #[derive(Clone)]
 pub struct Config {
@@ -43,11 +47,18 @@ pub async fn run_host(cfg: Config) {
     });
 
     // multiple trackers can relay the same offer; answer each (peer, offer) only once
-    let mut seen: std::collections::HashSet<String> = Default::default();
+    let mut seen: HashSet<String> = Default::default();
+    let mut order: VecDeque<String> = Default::default();
     while let Some(incoming) = offers_rx.recv().await {
         let dedup_key = format!("{}:{}", incoming.from_peer_id, incoming.offer_id);
-        if !seen.insert(dedup_key) {
+        if !seen.insert(dedup_key.clone()) {
             continue;
+        }
+        order.push_back(dedup_key);
+        if order.len() > MAX_SEEN_OFFERS
+            && let Some(oldest) = order.pop_front()
+        {
+            seen.remove(&oldest);
         }
         let peer_cfg = Arc::clone(&peer_cfg);
         tokio::spawn(async move {
