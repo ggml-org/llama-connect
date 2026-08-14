@@ -78,7 +78,10 @@ async fn check_upstream(upstream: &str) {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
-        .format_target(false)
+        .format(|buf, record| {
+            use std::io::Write;
+            writeln!(buf, "[{}] {}", record.level(), record.args())
+        })
         .init();
 
     let args = match parse_args() {
