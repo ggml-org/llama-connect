@@ -142,6 +142,10 @@ async fn do_forward(
     headers: HashMap<String, String>,
     body: Option<String>,
 ) -> Result<u16, String> {
+    if !path.starts_with('/') {
+        return Err("request path must be absolute".to_string());
+    }
+
     let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
     let url = format!("{}{}", state.upstream, path);
 
