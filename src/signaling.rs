@@ -10,10 +10,9 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
-/// Same list as the webui, plus webtorrent.dev as a known-alive spare (btorrent.xyz was dead as of 2026-08).
+/// Public WebTorrent trackers used as the signaling rendezvous.
 pub const DEFAULT_TRACKERS: &[&str] = &[
     "wss://tracker.openwebtorrent.com",
-    "wss://tracker.btorrent.xyz",
     "wss://tracker.webtorrent.dev",
 ];
 
