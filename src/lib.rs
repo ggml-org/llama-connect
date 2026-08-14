@@ -36,11 +36,11 @@ pub async fn run_host(cfg: Config) {
         ));
     }
 
-    let peer_cfg = peer::PeerConfig {
+    let peer_cfg = Arc::new(peer::PeerConfig {
         stun_servers: cfg.stun_servers.clone(),
         upstream: cfg.upstream.clone(),
         pass_code: cfg.pass_code.clone(),
-    };
+    });
 
     // multiple trackers can relay the same offer; answer each (peer, offer) only once
     let mut seen: std::collections::HashSet<String> = Default::default();
@@ -49,15 +49,18 @@ pub async fn run_host(cfg: Config) {
         if !seen.insert(dedup_key) {
             continue;
         }
-        match peer::answer_offer(&peer_cfg, incoming.offer_sdp).await {
-            Ok(answer_sdp) => {
-                let _ = incoming.reply.send(signaling::OutgoingAnswer {
-                    to_peer_id: incoming.from_peer_id,
-                    offer_id: incoming.offer_id,
-                    answer_sdp,
-                });
+        let peer_cfg = Arc::clone(&peer_cfg);
+        tokio::spawn(async move {
+            match peer::answer_offer(&peer_cfg, incoming.offer_sdp).await {
+                Ok(answer_sdp) => {
+                    let _ = incoming.reply.send(signaling::OutgoingAnswer {
+                        to_peer_id: incoming.from_peer_id,
+                        offer_id: incoming.offer_id,
+                        answer_sdp,
+                    });
+                }
+                Err(e) => log::warn!("failed to answer offer: {e}"),
             }
-            Err(e) => log::warn!("failed to answer offer: {e}"),
-        }
+        });
     }
 }
