@@ -10,6 +10,11 @@ Options:
   --host <HOST>      Host of the local llama-server (default: 127.0.0.1)
   --code <CODE>      Reuse an existing 40-char share code instead of generating one
   --tracker <URL>    WebTorrent tracker to announce on (repeatable; replaces defaults)
+  --exit-on-stdin-eof
+                     Exit as soon as stdin reaches EOF. Meant for a parent process
+                     (ex: llama-server --connect) that spawns us with a stdin pipe:
+                     the OS closes that pipe even when the parent is SIGKILLed, so
+                     this is what keeps us from outliving a hard crash.
   -h, --help         Show this help
   --version          Show version
 
@@ -21,6 +26,7 @@ struct Args {
     host: String,
     code: Option<String>,
     trackers: Vec<String>,
+    exit_on_stdin_eof: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -29,6 +35,7 @@ fn parse_args() -> Result<Args, String> {
         host: "127.0.0.1".to_string(),
         code: None,
         trackers: vec![],
+        exit_on_stdin_eof: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -42,6 +49,7 @@ fn parse_args() -> Result<Args, String> {
             "--host" => args.host = value("--host")?,
             "--code" => args.code = Some(value("--code")?),
             "--tracker" => args.trackers.push(value("--tracker")?),
+            "--exit-on-stdin-eof" => args.exit_on_stdin_eof = true,
             "-h" | "--help" => {
                 print!("{USAGE}");
                 std::process::exit(0);
@@ -57,6 +65,34 @@ fn parse_args() -> Result<Args, String> {
         args.trackers = signaling::DEFAULT_TRACKERS.iter().map(|s| s.to_string()).collect();
     }
     Ok(args)
+}
+
+/// Exit when the parent process goes away.
+///
+/// The parent spawns us with a pipe on our stdin and holds the only write end. Whatever kills
+/// the parent - clean exit, SIGKILL, segfault, power of the machine being pulled out from under
+/// it - the kernel closes that end, and the read below returns 0. This is the only teardown
+/// signal that survives a parent that never gets to run cleanup code, and unlike PR_SET_PDEATHSIG
+/// (Linux-only) or job objects (Windows-only) it works the same way on all three platforms.
+fn exit_on_stdin_eof() {
+    std::thread::spawn(|| {
+        use std::io::BufRead;
+        let stdin = std::io::stdin();
+        let mut lock = stdin.lock();
+        loop {
+            let mut line = String::new();
+            match lock.read_line(&mut line) {
+                Ok(0) => break,                  // EOF: parent is gone
+                Ok(_) => {}                      // parent is alive; nothing is sent on this pipe yet
+                Err(e) => {
+                    log::warn!("stdin read failed, assuming the parent is gone: {e}");
+                    break;
+                }
+            }
+        }
+        log::info!("stdin closed, parent process is gone - exiting");
+        std::process::exit(1);
+    });
 }
 
 async fn check_upstream(upstream: &str) {
@@ -91,6 +127,10 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    if args.exit_on_stdin_eof {
+        exit_on_stdin_eof();
+    }
 
     let share_code = match &args.code {
         Some(code) => match protocol::ShareCode::parse(code) {
