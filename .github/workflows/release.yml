@@ -14,24 +14,27 @@ jobs:
     needs: build
     runs-on: ubuntu-22.04
     steps:
+      # full history: the build number is the commit count
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Read version from Cargo.toml
+      - name: Compute build number
         id: version
-        run: echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+          echo "build=b$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      # draft release: review the assets and notes, then publish manually
-      - name: Create draft release
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${{ steps.version.outputs.version }}" artifacts/* \
+          gh release create "${{ steps.version.outputs.build }}" artifacts/* \
             --repo "${{ github.repository }}" \
-            --title "llama-connect v${{ steps.version.outputs.version }}" \
-            --generate-notes \
-            --draft
+            --title "llama-connect ${{ steps.version.outputs.build }} (v${{ steps.version.outputs.version }})" \
+            --generate-notes
