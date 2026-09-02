@@ -1,0 +1,32 @@
+# Configuration for cargo-about, used by generate_thrid_party_licenses.sh
+#
+# `accepted` is an ordered preference list: for a crate offering a choice of
+# licenses (e.g. "MIT OR Apache-2.0"), the first entry that matches is the one
+# reproduced in THIRD_PARTY_LICENSES.txt. MIT is listed first to keep the output
+# to a single short notice for the ~200 crates that offer it.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unlicense",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+
+# Only crates reachable for these targets are included; this drops
+# platform-specific dependencies that never ship in our binaries.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+# Build-only and test-only dependencies are not distributed.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
