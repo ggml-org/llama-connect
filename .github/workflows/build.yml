@@ -31,7 +31,9 @@ jobs:
           - name: win-x64
             os: windows-2022
             target: x86_64-pc-windows-msvc
-          # TODO: win-arm64 (aarch64-pc-windows-msvc, cross-compiled from windows-2022)
+          - name: win-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
 
